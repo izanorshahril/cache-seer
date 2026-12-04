@@ -757,7 +757,9 @@ export const register: Register = (on, rawOptions) => {
 
       const effort = typeof e.effort === 'string' ? e.effort : undefined
 
-      await patch($, c => ({ ...c, lastAt: now, replyModel: e.model, replyEffort: effort ?? c.replyEffort, byModel: { ...c.byModel, [familyKey(e.model)]: now } }))
+      // A request after a compaction in the same turn (Claude Code's auto compact when the context
+      // fills) writes the new prefix to the cache, so the session is warm again, not compacted.
+      await patch($, c => ({ ...c, compacted: false, lastAt: now, replyModel: e.model, replyEffort: effort ?? c.replyEffort, byModel: { ...c.byModel, [familyKey(e.model)]: now } }))
     }
 
     return yield* next(e)
@@ -994,6 +996,8 @@ export const register: Register = (on, rawOptions) => {
     }
 
     // Each drawing's source changes only when its words do, so nothing restarts on a redraw.
+    // The usage and status drawings embed the band's font, which the desktop draws only in an
+    // interactive frame: as a plain image it shows the alt text instead.
     const still = !animate
     const usage = parts.length > 0 ? usageSvg(parts, columns >= 70 ? 10 : 5, still) : null
     const figure = cache ? mascotSvg(cache.mode, still) : null
@@ -1004,7 +1008,7 @@ export const register: Register = (on, rawOptions) => {
       <Box key="band" flexDirection="row" flexWrap="wrap" alignItems="center" backgroundColor={BG} borderStyle="round" borderColor={BG} paddingX={1}>
         {usage ? (
           <Box key="usage" flexShrink={0} marginRight={2}>
-            <Svg source={usage.source} alt={usageAlt} width={usage.width} height={usage.height} />
+            <Svg source={usage.source} alt={usageAlt} width={usage.width} height={usage.height} isInteractive />
           </Box>
         ) : null}
         {figure && status && cache ? (
@@ -1013,7 +1017,7 @@ export const register: Register = (on, rawOptions) => {
               <Svg source={figure.source} alt={cache.summary} width={figure.width} height={figure.height} isInteractive />
             </Box>
             <Box key="status" flexShrink={0}>
-              <Svg source={status.source} alt={cache.summary} width={status.width} height={status.height} />
+              <Svg source={status.source} alt={cache.summary} width={status.width} height={status.height} isInteractive />
             </Box>
           </Box>
         ) : null}

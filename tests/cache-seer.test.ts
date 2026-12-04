@@ -457,6 +457,53 @@ async function coldSession($: any, on: any, model = 'claude-opus-5-5', answers: 
   return seen
 }
 
+test('a turn that goes on after a compaction mid-turn leaves the cache warm, not compacted', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000 })
+  const asked: string[] = []
+
+  mock.store(on)
+  standIn(on, () => {}, [], 'claude-opus-5-5', () => '')
+  // eslint-disable-next-line require-yield
+  on('turn.step', async function* (_: unknown, e: { turnId: string; index: number }) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [] }
+  })
+  on('tool.call', (_: unknown, e: { questions: { question: string }[] }) => {
+    asked.push(e.questions[0]?.question ?? '')
+    return { result: { questions: [], answers: {} } }
+  })
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
+
+  const step = async (index: number) => {
+    for await (const _ of $.turn.step({ turnId: 't1', index, model: 'claude-opus-5-5', messageCount: 1 } as never));
+  }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'hi', turnId: 't1' } as never)
+  await step(0)
+  // Claude Code's auto compact when the context fills, then the same turn carries on.
+  await $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)
+
+  let ui = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect(await ui.find({ type: 'Text', text: /Cache compacted to 12k/ })).toBeDefined()
+  await ui.unmount()
+
+  await clock.advance(MINUTE)
+  await step(1)
+  await $.turn.complete(COMPLETE as never)
+  await clock.advance(10 * MINUTE)
+
+  ui = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect((await ui.find({ type: 'Text', text: /Cache warm/ }))?.text).toContain('50m left')
+  await ui.unmount()
+
+  const result = (await $.prompt.submit({ text: 'carry on', origin: { kind: 'composer' }, wait: false } as never)) as { text?: string }
+
+  expect(asked).toEqual([])
+  expect(result.text).toBe('carry on')
+})
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const send = ($: any, text: string, kind = 'composer') => $.prompt.submit({ text, origin: { kind }, wait: false }) as Promise<{ drop?: string; text?: string }>
 test('a cold send asks once in the question box, and Cancel puts the text back', { options: { autoCompact: 'off' } }, async ($, on) => {
