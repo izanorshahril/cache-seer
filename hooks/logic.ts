@@ -18,6 +18,8 @@ export const EMPTY: Core = {
   updatedAt: 0,
   byModel: {},
   armed: false,
+  fills: [],
+  compactPoint: 0,
 }
 
 export type Options = {
@@ -35,6 +37,8 @@ export type Options = {
   autoTiming: boolean
   /** Claude Code's own idle compaction, as read at session start; null where it is off. */
   builtin: Builtin | null
+  /** The band shows the context forecast. */
+  forecast: boolean
 }
 
 /** Claude Code's idle compaction: it acts at a fraction of a 1h cache's life, on a context of at least minTokens. */
@@ -57,6 +61,7 @@ export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
     compactAt: after === null ? compactAtMs(ttlMs) : Math.min(after, ttlMs - MINUTE),
     autoTiming: after === null,
     builtin: null,
+    forecast: raw.forecast !== 'off',
     minTokens: Number.isFinite(minTokens) && minTokens > 0 ? minTokens : 50_000,
   }
 }
@@ -501,4 +506,91 @@ export function cacheParts(core: Core, now: number, options: Options, model: str
 /** The cache line for `/cache-seer` and the terminal band. */
 export function cacheText(core: Core, now: number, options: Options, model: string): string | null {
   return cacheParts(core, now, options, model)?.summary ?? null
+}
+
+// ---------- Context forecast ----------
+
+/** How many turns the forecast's chart keeps. */
+export const FILL_HISTORY = 12
+
+/** Adds one reading of the context to the history, keeping the newest FILL_HISTORY; a size of 0 is no reading. */
+export function pushFill(fills: readonly number[] | undefined, tokens: number): number[] {
+  const list = [...(fills ?? [])]
+
+  if (!(tokens > 0)) return list
+
+  return [...list, tokens].slice(-FILL_HISTORY)
+}
+
+export type Sky = 'fair' | 'overcast' | 'rain' | 'thunder' | 'squall'
+
+/** Upper bound of each sky, in percent of the limit; the last takes the rest. */
+const SKIES: readonly [Sky, number][] = [
+  ['fair', 30],
+  ['overcast', 55],
+  ['rain', 75],
+  ['thunder', 90],
+  ['squall', Infinity],
+]
+
+export const skyOf = (percent: number): Sky => SKIES.find(([, below]) => percent < below)?.[0] ?? 'squall'
+
+/** The colour scale the usage windows use, so amber, orange and red mean the same thing across the band. */
+const SKY_TONE: Readonly<Record<Sky, Tone>> = { fair: 'ok', overcast: 'ok', rain: 'watch', thunder: 'high', squall: 'critical' }
+
+const SKY_WORD: Readonly<Record<Sky, string>> = { fair: 'Fair', overcast: 'Overcast', rain: 'Rain', thunder: 'Thunder', squall: 'Squall' }
+
+export type ForecastParts = {
+  sky: Sky
+  tone: Tone
+  word: string
+  /** The context as a whole percent of the limit. */
+  percent: number
+  /** What the percent is of: Claude Code's auto-compact point where known, else the model's window. */
+  of: 'auto-compact' | 'window'
+  /** `248k / 400k` */
+  size: string
+  /** The last turn's change, `+18k` or `-170k`; empty with one reading. */
+  delta: string
+  /** Each kept reading as a fraction of the limit, oldest first, capped at 1. */
+  bars: number[]
+  /** The tone of each bar, by its own fill. */
+  barTones: Tone[]
+  /** The whole forecast in words, for a reader that cannot see the drawing and for `/cache-seer`. */
+  summary: string
+}
+
+/**
+ * The context forecast: how full the context is against the point where Claude Code compacts it
+ * (or the window, where auto-compact is off or unknown), the recent turns, and the last change.
+ * Null before a turn has reported a size.
+ */
+export function forecastParts(core: Core): ForecastParts | null {
+  const fills = core.fills ?? []
+  const window = core.window
+  const point = core.compactPoint ?? 0
+  const limit = point > 0 && (window <= 0 || point <= window) ? point : window
+  const tokens = core.tokens
+
+  if (fills.length === 0 || !(tokens > 0) || !(limit > 0)) return null
+
+  const percent = Math.round((tokens / limit) * 100)
+  const sky = skyOf(percent)
+  const of = limit === point ? 'auto-compact' : 'window'
+  const size = `${tok(tokens)} / ${tok(limit)}`
+  const change = fills.length > 1 ? (fills[fills.length - 1] ?? 0) - (fills[fills.length - 2] ?? 0) : 0
+  const delta = fills.length < 2 ? '' : change === 0 ? 'steady' : `${change > 0 ? '+' : '-'}${tok(Math.abs(change))}`
+  const bars = fills.map(fill => Math.min(1, fill / limit))
+  const barTones = fills.map(fill => SKY_TONE[skyOf(Math.round((fill / limit) * 100))])
+  const word = SKY_WORD[sky]
+  const summary = `Context ${word.toLowerCase()}: ${percent}% of the ${of === 'auto-compact' ? 'auto-compact point' : 'window'}, ${size}${delta ? `, ${delta === 'steady' ? 'steady' : delta} last turn` : ''}.`
+
+  return { sky, tone: SKY_TONE[sky], word, percent, of, size, delta, bars, barTones, summary }
+}
+
+/** A terminal's chart of the readings: one block a turn, eight heights, against the same limit as the percent. */
+export function fillChart(bars: readonly number[]): string {
+  const blocks = '▁▂▃▄▅▆▇█'
+
+  return bars.map(bar => blocks[Math.min(blocks.length - 1, Math.max(0, Math.ceil(bar * blocks.length) - 1))]).join('')
 }

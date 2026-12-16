@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-import { BG, mascotSvg, statusSvg, usageSvg } from '../hooks/art.ts'
-import { EMPTY, MINUTE, cacheParts, parseOptions, rateParts } from '../hooks/logic.ts'
+import { BG, forecastSvg, mascotSvg, statusSvg, usageSvg } from '../hooks/art.ts'
+import { EMPTY, MINUTE, cacheParts, forecastParts, parseOptions, rateParts } from '../hooks/logic.ts'
 import { FONT } from '../hooks/font.ts'
 
 const [outDir, what = 'all'] = process.argv.slice(2)
@@ -19,9 +19,11 @@ const NOW = Date.parse('2026-11-05T12:00:00Z')
 const options = { ...parseOptions({}), builtin: { minTokens: 200_000, fireAt: 0.9 } }
 const HOUR = 60 * MINUTE
 
-// Example figures only: a 240k context on Opus 5.5, priced by the mod's own table.
+// Example figures only: a 240k context on Opus 5.5, priced by the mod's own table, with seven turns
+// behind it and Claude Code's auto-compact point at 400k.
 const MODEL = 'claude-opus-5-5'
-const core = { ...EMPTY, tokens: 240_000, window: 1_000_000, model: MODEL, replyModel: MODEL }
+const FILLS = [60_000, 95_000, 120_000, 150_000, 190_000, 205_000, 240_000]
+const core = { ...EMPTY, tokens: 240_000, window: 1_000_000, model: MODEL, replyModel: MODEL, compactPoint: 400_000, fills: FILLS }
 const rates = (sevenDay: number, fiveHour: number) => [
   { kind: 'seven_day', percentUsed: sevenDay, resetsAt: new Date(NOW + 121 * HOUR).toISOString() },
   { kind: 'five_hour', percentUsed: fiveHour, resetsAt: new Date(NOW + 3.2 * HOUR).toISOString() },
@@ -36,6 +38,7 @@ function drawings(state: State) {
     byModel: { 'opus-5-5': NOW - state.idleMin * MINUTE },
     compacted: state.compacted ?? false,
     tokens: state.compacted ? 12_000 : core.tokens,
+    fills: state.compacted ? [...FILLS, 12_000] : FILLS,
   }
   const cache = cacheParts(value, NOW, options, MODEL)!
   const [a, b] = state.used ?? [11, 33]
@@ -45,6 +48,7 @@ function drawings(state: State) {
     usage: usageSvg(rateParts(rates(a, b), NOW), 10).source,
     mascot: mascotSvg(cache.mode).source,
     status: statusSvg(cache).source,
+    forecast: forecastSvg(forecastParts(value)!).source,
   }
 }
 
@@ -123,7 +127,7 @@ async function shot(path: string, clip?: object) {
 
 const bandHtml = (state: State) => {
   const d = drawings(state)
-  return `<div style="padding:12px;display:inline-block"><div class="band">${d.usage}<span class="group">${d.mascot}${d.status}</span></div></div>`
+  return `<div style="padding:12px;display:inline-block"><div class="band">${d.usage}<span class="group">${d.mascot}${d.status}</span>${d.forecast}</div></div>`
 }
 
 // ---------- Stills ----------
@@ -137,12 +141,26 @@ async function stills() {
     ['band-compacted', { idleMin: 56, compacted: true }],
     ['band-low-usage', { idleMin: 20, used: [72, 92] }],
   ]
+  await setSize(1600, 200, 2)
   for (const [name, state] of list) {
     await show(bandHtml(state), 1.4)
     const box = await run(`(()=>{const r=document.querySelector('.band').getBoundingClientRect();return {x:r.x-10,y:r.y-10,width:r.width+20,height:r.height+20}})()`)
     await shot(join(dir, `${name}.png`), { ...box, scale: 1 })
     console.log(name, Math.round(box.width), Math.round(box.height))
   }
+
+  // Each sky of the forecast, from fair to squall, against a 400k auto-compact point.
+  const skies = [50_000, 150_000, 250_000, 320_000, 385_000].map((tokens, i) => {
+    const fills = FILLS.map(fill => Math.round((fill * tokens) / 240_000))
+
+    return forecastSvg(forecastParts({ ...core, tokens, fills })!).source
+  })
+
+  await setSize(700, 400, 2)
+  await show(`<div style="padding:12px;display:inline-block"><div class="band" style="flex-direction:column;align-items:flex-start">${skies.join('')}</div></div>`, 1.4)
+  const box = await run(`(()=>{const r=document.querySelector('.band').getBoundingClientRect();return {x:r.x-10,y:r.y-10,width:r.width+20,height:r.height+20}})()`)
+  await shot(join(dir, 'forecast-skies.png'), { ...box, scale: 1 })
+  console.log('forecast-skies', Math.round(box.width), Math.round(box.height))
 }
 
 // ---------- README GIF ----------

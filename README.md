@@ -1,14 +1,15 @@
 # cache-seer
 
 A Claude Code mod that makes an idle session cheap to come back to.
-It combines the ideas of [ribbon](https://github.com/robonuggets/ribbon) and [cache-tax](https://github.com/karanb192/cache-tax) (both MIT) with an idle compaction of its own that runs before the cache goes cold.
-The code and mascot art are written here; none is copied from either project.
+It combines the ideas of [ribbon](https://github.com/robonuggets/ribbon) and [cache-tax](https://github.com/karanb192/cache-tax) (both MIT) and of [token-weather](https://github.com/anthropics/claude-code-playground/tree/main/claude-code/mods/token-weather) (Apache-2.0) with an idle compaction of its own that runs before the cache goes cold.
+The code, mascot and weather art are written here; none is copied from any of these projects.
 
 ![The band counting down, compacting, then going cold](media/cache-seer.gif)
 
 | Part | From | What it does |
 | --- | --- | --- |
 | Band above the prompt | ribbon | 7D and 5H usage, used or left, with reset times, then the mascot, cache state, next-message cost, idle compaction status and keep awake status. |
+| Context forecast | token-weather | In the same band, how full the context is as weather, measured against the point where Claude Code auto-compacts, with a bar for each recent turn and the last turn's change. |
 | Cold-send guard | cache-tax | On any model, before a message that would re-write a large cold cache, asks once in the question box with the cost: send, a cheaper model, compact first, or don't send. |
 | `/keepwarm` | cache-tax | Billed pings keep the cache alive for a window you choose. Manual only here. |
 | Idle compaction | new | On by default. Compacts once when the session idles, while the cache is still warm, so the next message is small on any model. |
@@ -69,11 +70,54 @@ Either way, the colour follows what is left:
 ![Compacted](media/band-compacted.png)
 ![Low usage](media/band-low-usage.png)
 
-These images use example figures: a 240k context on Opus 5.5, with Claude Code's idle compaction on.
+These images use example figures: a 240k context on Opus 5.5 with its auto-compact point at 400k, with Claude Code's idle compaction on.
 [assets/capture.ts](assets/capture.ts) rebuilds them from the real drawings, using Bun and headless Edge; ffmpeg encodes the GIF.
 
 All motion is CSS, so the system's reduced-motion setting stops it.
 Text uses Outfit, embedded as a subset under the SIL Open Font License ([assets/OFL.txt](assets/OFL.txt)); [assets/build-font.py](assets/build-font.py) rebuilds `hooks/font.ts`.
+
+## Context forecast
+
+The band ends with CONTEXT: a small sky, its word, the context as a percent of its limit, the size, a bar for each of the last 12 turns, and how much the last turn added.
+
+![Each sky of the forecast](media/forecast-skies.png)
+
+| Of the limit | Sky | Colour |
+| --- | --- | --- |
+| Below 30% | Fair | Blue |
+| 30-54% | Overcast | Blue |
+| 55-74% | Rain | Amber |
+| 75-89% | Thunder | Orange |
+| 90% and up | Squall | Red, pulsing |
+
+The colours are the usage windows' own, so amber, orange and red mean the same across the band.
+
+The limit is the token count at which Claude Code auto-compacts, read once a turn from `$.session.usage({ breakdown: 'summary' })`.
+That call estimates locally and sends no request.
+It follows `autoCompactWindow` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, less the buffer Claude Code keeps (a 150k setting gave a point of 117k in testing), so on a 1M window compacted near 400k, 240k reads over 60%, not 24%.
+Where auto-compact is off, or the host gives no breakdown, the limit is the model's whole window and the band says `of window`.
+The size is the input of the last response, as the status line counts it.
+
+The bars fill against the same limit as the percent, so a full bar means the limit, not the biggest turn shown.
+A compaction adds its smaller size as a bar, so the drop shows.
+The history is kept with the session's other state, so it survives a restart and a resume; `/clear` empties it.
+`/cache-seer` prints the same forecast as a line, and `"forecast": "off"` takes it out of the band.
+
+### Why in the band
+
+Three shapes were weighed:
+
+| Shape | Kept |
+| --- | --- |
+| A third piece of the existing band | Yes: the band is one row a plugin, it already holds the context size, and it already draws on every surface |
+| A row of its own, as token-weather draws | No: Claude Code asks each plugin for one row, so a second row of cache-seer's would have to be the same tree anyway |
+| A pane beside the chat | No: a pane is opened and closed by hand, and a context reading is wanted at a glance, like the usage windows |
+
+### Desktop app and terminal
+
+`AbovePrompt` is drawn on every attached surface, the desktop app's included, so no part of the forecast needs a different hook there.
+The desktop app, VS Code and mobile draw it as one more SVG beside the mascot; the terminal draws a fourth line of coloured text, with `☼ ◐ ☂ ϟ ‼` for the skies and block characters for the bars.
+Both read the same figures from the same hooks (`turn.complete`, `session.compact`, `ui.render`), and token-weather's note that the band is drawn on the terminal only no longer holds for this API.
 
 ## Models and cost
 
@@ -204,6 +248,7 @@ Ending the hold ends that process. A closed lid, the power button or a manual sl
 | `compactAfter` | `auto` | `auto`, `55m`, `50m`, `45m`, `30m`, `15m`, `10m`, `5m` |
 | `usageShows` | `used` | `used`, `left` |
 | `guard` | `ask` | `ask`, `warn`, `off` |
+| `forecast` | `on` | `on`, `off` |
 | `cacheTtl` | `1h` | `1h`, `5m` |
 | `minTokens` | `50000` | `20000`, `50000`, `100000`, `200000` |
 
@@ -221,6 +266,8 @@ Set them in the config menu or under `pluginConfigs` in settings.
 - Idle timers do not run while Windows is in Modern Standby, since it suspends idle desktop apps, and Remote Control does not keep the machine awake; turn on keep awake for that.
   An idle period that sleeps through the compaction time gets no compaction: on waking past the cache life the cache is cold, and compacting then would pay the full re-write.
 - Only the main conversation is compacted; a subagent's transcript never is.
+- The forecast updates when a main-thread turn ends or a compaction finishes, not during a turn, and a subagent's turns do not add bars.
+- The auto-compact point is the engine's local estimate, as the mod API of Claude Code 2.1.346 and 2.1.347 gives it; where a host gives no breakdown the forecast falls back to the whole window.
 - Effort is set with `/effort`; where that fails the message goes on at the effort in force, and the log says so.
 - Claude Code's idle compaction is read from its rollout flag and settings as Claude Code 2.1.317 reads them; a later version may change either.
 - The hook API is early access and can change between Claude Code releases.

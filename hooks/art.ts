@@ -2,7 +2,7 @@
 // Motion is CSS only, so a reduced-motion setting stops all of it.
 
 import { ADVANCE, FONT } from './font'
-import type { CacheParts, PlanState, RatePart, Tone } from './logic'
+import type { CacheParts, ForecastParts, PlanState, RatePart, Sky, Tone } from './logic'
 
 export const BG = '#24221c'
 export const TEXT = '#e8e2d2'
@@ -374,4 +374,108 @@ export function mascotSvg(mode: CacheParts['mode'], still = false): Drawing {
   const source = doc(SIZE.width, SIZE.height, css, `<g transform="scale(1.72 1.72) translate(.2 .2)">${body}</g>`, false)
 
   return { source, width: SIZE.width, height: SIZE.height }
+}
+
+// ---------- Context forecast ----------
+
+const SKY_PALETTE: Palette = {
+  Y: '#f5c451', // sun
+  O: '#e0953a', // sun shade
+  L: '#e8e2d2', // cloud
+  G: '#b4ad9c', // cloud shade
+  D: '#8d8775', // rain cloud
+  K: '#5f5a4d', // storm cloud shade
+  B: '#6ea8ff', // drop
+  Z: '#ffe066', // bolt
+}
+
+// 16 by 14 pixels, one letter a pixel, as the mascot is drawn.
+const SUN = ['......YYYY......', '.....YYYYYY.....', '....YYYYYYYO....', '....YYYYYYYO....', '....YYYYYYYO....', '.....YYYYYO.....', '......OOOO......']
+const RAYS = ['.......Y........', '..Y.........Y...', '................', 'YY............YY', '................', '..Y.........Y...', '.......Y........']
+const CLOUD = ['......LLL.......', '....LLLLLLL.....', '..LLLLLLLLLLL...', '.LLLLLLLLLLLLL..', '.LLLLLLLLLLLLLL.', '..GGGGGGGGGGGG..']
+const DARK = ['......DDD.......', '....DDDDDDD.....', '..DDDDDDDDDDD...', '.DDDDDDDDDDDDD..', '.DDDDDDDDDDDDDD.', '..KKKKKKKKKKKK..']
+const BOLT = ['..ZZ', '.ZZ.', 'ZZZZ', '..Z.', '.Z..']
+const drop = (x: number, y: number, n: number) => `<g class="drop d${n}">${pixels(['B', 'B'], SKY_PALETTE, x, y)}</g>`
+
+/** The sky as a small pixel picture: sun, sun behind cloud, rain, thunder, then a squall that pulses. */
+function skyIcon(sky: Sky): string {
+  if (sky === 'fair') return `<g class="rays">${pixels(RAYS, SKY_PALETTE, 0, 3)}</g>${pixels(SUN, SKY_PALETTE, 0, 3)}`
+
+  if (sky === 'overcast') return `<g class="rays">${pixels(RAYS.slice(0, 4), SKY_PALETTE, 0, 0)}</g>${pixels(SUN.slice(0, 5), SKY_PALETTE, 0, 0)}<g class="drift">${pixels(CLOUD, SKY_PALETTE, 0, 6)}</g>`
+
+  const cloud = sky === 'rain' ? CLOUD : DARK
+  const drops = sky === 'rain' ? [drop(4, 8, 1), drop(8, 9, 2), drop(12, 8, 3)] : [drop(3, 8, 1), drop(13, 9, 3), ...(sky === 'squall' ? [drop(6, 9, 2), drop(10, 8, 1)] : [])]
+  const bolt = sky === 'rain' ? '' : `<g class="bolt">${pixels(BOLT, SKY_PALETTE, 7, 8)}</g>`
+
+  return `<g class="${sky === 'squall' ? 'blow' : ''}">${drops.join('')}${bolt}<g class="drift">${pixels(cloud, SKY_PALETTE, 0, 2)}</g></g>`
+}
+
+const SKY_CSS =
+  '.rays{animation:rays 3.6s ease-in-out infinite}@keyframes rays{50%{opacity:.35}}' +
+  '.drift{animation:drift 6s ease-in-out infinite}@keyframes drift{50%{transform:translateX(.6px)}}' +
+  '.drop{opacity:0;animation:fall 1.1s linear infinite}@keyframes fall{0%{opacity:0;transform:none}20%{opacity:1}100%{opacity:0;transform:translateY(5px)}}' +
+  '.d2{animation-delay:.37s}.d3{animation-delay:.74s}' +
+  '.bolt{opacity:.15;animation:flash 3.2s steps(1) infinite}@keyframes flash{0%,78%,100%{opacity:.15}80%,84%,90%{opacity:1}82%,88%{opacity:.4}}' +
+  '.blow{transform:skewX(-8deg);transform-origin:center bottom;transform-box:fill-box}' +
+  '.alert{animation:alert 1.3s ease-in-out infinite}@keyframes alert{50%{opacity:.5}}'
+
+const FORECAST_HEIGHT = 26
+const BAR_WIDTH = 4
+const BAR_STEP = 6
+const BAR_TALL = 14
+
+/** CONTEXT, the sky, its word, the percent of the limit and the size, a bar a turn, and the last change. */
+export function forecastSvg(parts: ForecastParts, still = false, slots = 12): Drawing {
+  let x = 0
+  let body = runs([{ text: 'CONTEXT', size: 12.5, weight: 700, fill: TEXT, spacing: 0.6 }], x, BASE).svg
+  const color = TONE[parts.tone]
+
+  x += widthOf('CONTEXT', 12.5, 0.6) + 10
+  body += `<g role="img" aria-label="${parts.sky}" transform="translate(${x.toFixed(1)} 2) scale(1.4)" shape-rendering="crispEdges">${skyIcon(parts.sky)}</g>`
+  x += 16 * 1.4 + 6
+
+  const words = runs(
+    [
+      { text: parts.word, size: 12.5, weight: 700, fill: color },
+      { text: `${parts.percent}%`, size: 14, weight: 700, fill: color, gap: 6 },
+      { text: `of ${parts.of}`, size: 12.5, weight: 500, fill: color, opacity: 0.8, gap: 3.5 },
+      { text: `· ${parts.size}`, size: 12.5, weight: 500, fill: MUTED, gap: 5 },
+    ],
+    x,
+    BASE,
+  )
+
+  body += `<g${parts.tone === 'critical' ? ' class="alert"' : ''}>${words.svg}</g>`
+  x = words.end + 10
+
+  // Bars fill against the same limit as the percent, so a bar at the top means the limit.
+  const shown = parts.bars.slice(-slots)
+  const base = 20.5
+
+  for (let i = 0; i < slots; i += 1) {
+    const bx = x + i * BAR_STEP
+    const at = i - (slots - shown.length)
+
+    body += `<rect x="${bx}" y="${base - BAR_TALL}" width="${BAR_WIDTH}" height="${BAR_TALL}" rx="1" fill="${EMPTY}" opacity=".55"/>`
+
+    if (at >= 0) {
+      const tall = Math.max(1.5, (shown[at] ?? 0) * BAR_TALL)
+      const tone = parts.barTones[parts.barTones.length - shown.length + at] ?? parts.tone
+
+      body += `<rect x="${bx}" y="${(base - tall).toFixed(1)}" width="${BAR_WIDTH}" height="${tall.toFixed(1)}" rx="1" fill="${TONE[tone]}"/>`
+    }
+  }
+
+  x += slots * BAR_STEP - (BAR_STEP - BAR_WIDTH)
+
+  if (parts.delta) {
+    const delta = runs([{ text: parts.delta, size: 12.5, weight: 600, fill: TEXT, opacity: 0.8, gap: 7 }], x, BASE)
+
+    body += delta.svg
+    x = delta.end
+  }
+
+  const width = Math.ceil(x + 2)
+
+  return { source: doc(width, FORECAST_HEIGHT, SKY_CSS + (still ? FROZEN : ''), body, true), width, height: FORECAST_HEIGHT }
 }

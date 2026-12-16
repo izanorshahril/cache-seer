@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { MODE_HUE, mascotSvg, statusSvg, usageSvg } from '../hooks/art'
-import { EMPTY, aheadOfBuiltin, wantsAwake, HOUR, MINUTE, cacheParts, coldCase, coldChoices, compactModels, planStateOf, compactAtMs, decide, estimates, builtinIdle, isHeadlessRefusal, lowerModels, needsWarning, nextCost, resolveModel, parseDuration, parseOptions, priceOf, rateParts, toneOf } from '../hooks/logic'
+import { MODE_HUE, TONE, forecastSvg, mascotSvg, statusSvg, usageSvg } from '../hooks/art'
+import { EMPTY, FILL_HISTORY, fillChart, forecastParts, pushFill, skyOf, aheadOfBuiltin, wantsAwake, HOUR, MINUTE, cacheParts, coldCase, coldChoices, compactModels, planStateOf, compactAtMs, decide, estimates, builtinIdle, isHeadlessRefusal, lowerModels, needsWarning, nextCost, resolveModel, parseDuration, parseOptions, priceOf, rateParts, toneOf } from '../hooks/logic'
 
 const options = parseOptions({ autoCompact: 'on' })
 const warm = { ...EMPTY, lastAt: 1000, tokens: 180_000, model: 'claude-opus-5-5', byModel: { 'opus-5-5': 1000 }, armed: true }
@@ -233,13 +233,15 @@ const COMPLETE = {
   },
 }
 
-const standIn = (on: never, compact: () => string | void, rateLimits: unknown[] = [], model: string | (() => string) = 'claude-opus-5-5', box: () => string = () => '', log: (text: string) => void = () => {}) => {
+type Context = { tokens?: number; window: number; breakdown?: unknown }
+
+const standIn = (on: never, compact: () => string | void, rateLimits: unknown[] = [], model: string | (() => string) = 'claude-opus-5-5', box: () => string = () => '', log: (text: string) => void = () => {}, context: (args: { breakdown?: string }) => Context = () => ({ tokens: 180_000, window: 1_000_000 })) => {
   on('command.register', () => ({ value: { command: 'x' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
   on('session.model', () => ({ value: typeof model === 'function' ? model() : model }))
-  on('session.usage', () => ({
-    value: { startedAt: 0, context: { tokens: 180_000, window: 1_000_000 }, rateLimits },
+  on('session.usage', (_: unknown, e: unknown) => ({
+    value: { startedAt: 0, context: context(e as { breakdown?: string }), rateLimits },
   }))
   on('agent.list', () => ({ value: [] }))
   on('prompt.read', () => ({ value: { text: box(), cursor: 0 } }))
@@ -829,11 +831,12 @@ test('motion off by command freezes every drawing', { options: { autoCompact: 'o
   const ui = await $.ui.mount({ ...(BAND as object), surface: 'desktop' } as never)
   const frozen = async () => (await ui.findAll({ type: 'Svg' })).map(svg => String(svg.props.source).includes('svg *{animation:none!important}'))
 
-  expect(await frozen()).toEqual([false, false])
+  // Usage has no reading here, so the drawings are the mascot, the cache status and the forecast.
+  expect(await frozen()).toEqual([false, false, false])
   expect((await run($, 'motion off')).text).toBe("The band's animation is off.")
-  expect(await frozen()).toEqual([true, true])
+  expect(await frozen()).toEqual([true, true, true])
   expect((await run($, 'motion on')).text).toBe("The band's animation is on.")
-  expect(await frozen()).toEqual([false, false])
+  expect(await frozen()).toEqual([false, false, false])
   await ui.unmount()
 })
 
@@ -941,4 +944,173 @@ test('a draft holds idle compaction back only until shortly before the cache goe
 
   await clock.advance(2 * MINUTE)
   expect(compactions).toBe(1)
+})
+
+// ---------- Context forecast ----------
+
+test('the fill history keeps the last twelve readings and skips an empty one', () => {
+  let fills: number[] = []
+
+  for (let i = 1; i <= 15; i += 1) fills = pushFill(fills, i * 1000)
+
+  expect(fills).toHaveLength(FILL_HISTORY)
+  expect(fills[0]).toBe(4000)
+  expect(pushFill(fills, 0)).toEqual(fills)
+  expect(pushFill(undefined, 5)).toEqual([5])
+})
+
+test('the sky turns from fair to squall as the context nears its limit', () => {
+  expect([0, 29, 30, 54, 55, 74, 75, 89, 90, 120].map(skyOf)).toEqual(['fair', 'fair', 'overcast', 'overcast', 'rain', 'rain', 'thunder', 'thunder', 'squall', 'squall'])
+})
+
+test('the forecast measures against the auto-compact point where known, else the window', () => {
+  const core = { ...warm, tokens: 248_000, window: 1_000_000, fills: [230_000, 248_000] }
+
+  expect(forecastParts({ ...core, compactPoint: 400_000 })).toMatchObject({ sky: 'rain', tone: 'watch', percent: 62, of: 'auto-compact', size: '248k / 400k', delta: '+18k' })
+  expect(forecastParts({ ...core, compactPoint: 0 })).toMatchObject({ sky: 'fair', percent: 25, of: 'window', size: '248k / 1.0M' })
+  // A point past the window is no point the session reaches.
+  expect(forecastParts({ ...core, window: 200_000, compactPoint: 400_000 })).toMatchObject({ of: 'window', sky: 'squall' })
+  expect(forecastParts({ ...core, fills: [248_000] })?.delta).toBe('')
+  expect(forecastParts({ ...core, fills: [12_000, 12_000] })?.delta).toBe('steady')
+  expect(forecastParts({ ...core, fills: [] })).toBe(null)
+  expect(forecastParts({ ...core, window: 0, compactPoint: 0 })).toBe(null)
+})
+
+test('the bars fill against the same limit as the percent, and a compaction shows as a drop', () => {
+  const parts = forecastParts({ ...warm, tokens: 12_000, window: 1_000_000, compactPoint: 400_000, fills: [100_000, 380_000, 12_000] })
+
+  expect(parts?.bars).toEqual([0.25, 0.95, 0.03])
+  expect(parts?.barTones).toEqual(['ok', 'critical', 'ok'])
+  expect(parts?.delta).toBe('-368k')
+  expect(fillChart(parts?.bars ?? [])).toBe('▂█▁')
+})
+
+test('the forecast drawing carries its words for every sky and stays within the Svg limit', () => {
+  for (const [tokens, word] of [[50_000, 'Fair'], [150_000, 'Overcast'], [250_000, 'Rain'], [320_000, 'Thunder'], [390_000, 'Squall']] as const) {
+    const parts = forecastParts({ ...warm, tokens, window: 1_000_000, compactPoint: 400_000, fills: [tokens] })!
+    const drawing = forecastSvg(parts)
+
+    expect(drawing.source).toContain(word)
+    expect(drawing.source).toContain('of auto-compact')
+    expect(drawing.source).toContain(TONE[parts.tone])
+    expect(drawing.source.length).toBeLessThan(131_072)
+    expect(forecastSvg(parts, true).source).toContain('svg *{animation:none!important}')
+  }
+})
+
+/** A session whose turns grow the context, with Claude Code's auto-compact point in the summary breakdown. */
+function growingSession(on: any, point = 400_000, saved: Record<string, unknown> = {}) {
+  const clock = mock.clock(on, { now: 1000 })
+  const state = { tokens: 120_000, breakdowns: [] as string[] }
+
+  mock.store(on, saved)
+  standIn(on as never, () => {}, [], 'claude-opus-5-5', () => '', () => {}, args => {
+    if (args.breakdown) state.breakdowns.push(args.breakdown)
+    return {
+      tokens: state.tokens,
+      window: 1_000_000,
+      ...(args.breakdown ? { breakdown: { isAutoCompactEnabled: point > 0, ...(point > 0 ? { autoCompactThreshold: point } : {}) } } : {}),
+    }
+  })
+
+  return { clock, state }
+}
+
+async function turn($: any, id: string) {
+  await $.turn.start({ text: 'more', turnId: id })
+  await $.turn.complete({ ...COMPLETE, turnId: id })
+}
+
+test('the band forecasts the context after each turn, on every surface', { options: { autoCompact: 'on' } }, async ($, on) => {
+  const { state } = growingSession(on)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await turn($, 't1')
+  state.tokens = 250_000
+  await turn($, 't2')
+
+  // The point comes from the summary breakdown, which sends no token-count request; never the full one.
+  expect(state.breakdowns.length).toBeGreaterThan(0)
+  expect(state.breakdowns.every(detail => detail === 'summary')).toBe(true)
+
+  const terminal = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect((await terminal.find({ type: 'Text', text: /of auto-compact/ }))?.text).toBe('☂ Rain 63% of auto-compact')
+  expect((await terminal.find({ type: 'Text', text: /▁|▂|▃|▄|▅|▆|▇|█/ }))?.text).toBe('▃▅')
+  expect((await terminal.find({ type: 'Text', text: /\+/ }))?.text).toBe(' +130k')
+  await terminal.unmount()
+
+  for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...(BAND as object), surface } as never)
+    const svgs = await ui.findAll({ type: 'Svg' })
+
+    expect(svgs.some(svg => String(svg.props.alt).startsWith('Context rain: 63% of the auto-compact point'))).toBe(true)
+    await ui.unmount()
+  }
+
+  expect((await run($, '')).text).toContain('Context rain: 63% of the auto-compact point, 250k / 400k, +130k last turn.')
+})
+
+test('a compaction adds its smaller size to the forecast', { options: { autoCompact: 'on' } }, async ($, on) => {
+  const { clock } = growingSession(on)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await turn($, 't1')
+  await clock.advance(56 * MINUTE)
+
+  const ui = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  // The stand-in compacts 120k to 12k.
+  expect((await ui.find({ type: 'Text', text: /of auto-compact/ }))?.text).toBe('☼ Fair 3% of auto-compact')
+  expect((await ui.find({ type: 'Text', text: /-108k/ }))?.text).toBe(' -108k')
+  await ui.unmount()
+})
+
+test('with auto-compact off the forecast is of the window', { options: { autoCompact: 'on' } }, async ($, on) => {
+  growingSession(on, 0)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await turn($, 't1')
+
+  const ui = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect((await ui.find({ type: 'Text', text: /of window/ }))?.text).toBe('☼ Fair 12% of window')
+  await ui.unmount()
+})
+
+test('forecast off leaves the band as it was', { options: { autoCompact: 'on', forecast: 'off' } }, async ($, on) => {
+  growingSession(on)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await turn($, 't1')
+
+  const terminal = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect(await terminal.find({ type: 'Text', text: /auto-compact|of window/ })).toBe(undefined)
+  await terminal.unmount()
+
+  const desktop = await $.ui.mount({ ...(BAND as object), surface: 'desktop' } as never)
+
+  expect(await desktop.findAll({ type: 'Svg' })).toHaveLength(2)
+  await desktop.unmount()
+  expect((await run($, '')).text).not.toContain('Context ')
+})
+
+test('a session saved before the forecast loads with an empty history', async ($, on) => {
+  // An old record: no fills, no compact point.
+  const { fills, compactPoint, ...old } = { ...warm, window: 1_000_000 }
+
+  growingSession(on, 400_000, { 'session:s1': old })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect(await ui.find({ type: 'Text', text: /auto-compact|of window/ })).toBe(undefined)
+  await ui.unmount()
+  await turn($, 't1')
+
+  const after = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect((await after.find({ type: 'Text', text: /of auto-compact/ }))?.text).toBe('◐ Overcast 30% of auto-compact')
+  await after.unmount()
 })

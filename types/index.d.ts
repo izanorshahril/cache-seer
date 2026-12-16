@@ -24,6 +24,10 @@ export type Core = {
   /** A turn has finished: a mirror for reading the store; auto compact goes by the process's own flag. */
   armed: boolean
   updatedAt: number
+  /** The context at the end of each recent main-thread turn and after each compaction, oldest first; at most 12. */
+  fills?: number[]
+  /** The token count at which Claude Code auto-compacts, as last read; 0 where it is off or unknown. */
+  compactPoint?: number
 }
 
 export type RateRow = { kind: string; percentUsed: number; resetsAt?: string }

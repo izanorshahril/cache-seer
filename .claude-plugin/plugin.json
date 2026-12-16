@@ -1,7 +1,7 @@
 {
   "name": "cache-seer",
-  "version": "0.2.3",
-  "description": "Band with usage, prompt-cache state and idle compaction status, a cold-send guard, optional keepwarm, and an idle compaction that runs before an idle session's cache goes cold.",
+  "version": "0.3.0",
+  "description": "Band with usage, prompt-cache state, a context forecast and idle compaction status, a cold-send guard, optional keepwarm, and an idle compaction that runs before an idle session's cache goes cold.",
   "author": { "name": "izanorshahril" },
   "license": "MIT",
   "types": "./types/index.d.ts",
@@ -47,6 +47,13 @@
       "description": "The cache lifetime this session runs on: 1h on included subscription usage, 5m on most API-key sessions.",
       "options": ["1h", "5m"],
       "default": "1h"
+    },
+    "forecast": {
+      "type": "string",
+      "title": "Context forecast",
+      "description": "Show how full the context is, against the point where Claude Code auto-compacts it, as weather in the band, with a bar for each recent turn.",
+      "options": ["on", "off"],
+      "default": "on"
     },
     "minTokens": {
       "type": "string",

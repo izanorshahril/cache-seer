@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Core, RateRow } from '../types'
-import { BG, MODE_HUE, MUTED, PLAN_GLYPH, PLAN_HUE, TONE, mascotSvg, statusSvg, usageSvg } from './art'
+import { BG, MODE_HUE, MUTED, PLAN_GLYPH, PLAN_HUE, TONE, forecastSvg, mascotSvg, statusSvg, usageSvg } from './art'
 import type { ColdCase, ColdChoice, Effort, Options, PlanState } from './logic'
 import {
   DEFAULT_KEEP_MS,
@@ -19,6 +19,8 @@ import {
   coldState,
   estimates,
   familyKey,
+  fillChart,
+  forecastParts,
   builtinIdle,
   isHeadlessRefusal,
   isEffort,
@@ -31,6 +33,7 @@ import {
   parseDuration,
   parseOptions,
   pingWasWarm,
+  pushFill,
   priceOf,
   rateParts,
   resolveModel,
@@ -50,6 +53,8 @@ const STALE_AFTER_MS = 7 * 24 * HOUR
 const ATTENDED = new Set<string>(['composer', 'bridge', 'sdk'])
 
 const RATE_KEY = 'rate'
+// The terminal's stand-in for each sky: single-width symbols that line up in any terminal font.
+const SKY_GLYPH = { fair: '☼', overcast: '◐', rain: '☂', thunder: 'ϟ', squall: '‼' } as const
 const sessionKey = (id: string) => `session:${id}`
 
 // A store the host cannot read or write, such as a file a crash left zeroed, must not stop session
@@ -169,6 +174,37 @@ async function measure($: EngineInterface): Promise<void> {
   }))
 }
 
+/**
+ * The token count at which Claude Code auto-compacts, from the summary breakdown, which estimates
+ * locally and sends no request; 0 where auto-compact is off or the host gives no breakdown.
+ */
+async function readCompactPoint($: EngineInterface): Promise<number> {
+  try {
+    const { context } = await $.session.usage({ breakdown: 'summary' })
+    const breakdown = context.breakdown
+
+    return breakdown?.isAutoCompactEnabled && breakdown.autoCompactThreshold ? breakdown.autoCompactThreshold : 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * Notes a compaction's smaller size for the forecast's chart. The engine may report one compaction
+ * both to the call that asked for it and to the session.compact hook, so a size already last is not added again.
+ */
+const afterCompact = (c: Core, after: number, options: Options): number[] | undefined =>
+  options.forecast && after > 0 && c.fills?.[c.fills.length - 1] !== after ? pushFill(c.fills, after) : c.fills
+
+/** Notes the context as it stands after a main-thread turn, for the forecast. */
+async function noteFill($: EngineInterface, options: Options): Promise<void> {
+  if (!options.forecast) return
+
+  const point = await readCompactPoint($)
+
+  await patch($, c => ({ ...c, fills: pushFill(c.fills, c.tokens), compactPoint: point }))
+}
+
 async function readJson($: EngineInterface, file: string): Promise<unknown> {
   try {
     return JSON.parse(await $.fs.read(file))
@@ -247,7 +283,7 @@ async function readBuiltin($: EngineInterface) {
   return builtinIdle(config, settings, await $.env.get('CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS').catch(() => undefined))
 }
 
-async function runCompact($: EngineInterface, idleMs: number, now: number): Promise<void> {
+async function runCompact($: EngineInterface, idleMs: number, now: number, options: Options): Promise<void> {
   isCompacting = true
 
   try {
@@ -265,7 +301,7 @@ async function runCompact($: EngineInterface, idleMs: number, now: number): Prom
 
         const after = result.tokensAfter ?? 0
 
-        await patch($, c => ({ ...c, compacted: true, compactTried: true, tokens: after > 0 ? after : c.tokens }))
+        await patch($, c => ({ ...c, compacted: true, compactTried: true, tokens: after > 0 ? after : c.tokens, fills: afterCompact(c, after, options) }))
         $.ui.log(`cache-seer: compacted ${tok(before)} to ${tok(after)} after ${span(idleMs)} idle, before the cache went cold.`)
         return
       } catch (error) {
@@ -457,7 +493,7 @@ async function tick($: EngineInterface, options: Options): Promise<void> {
       return
     }
 
-    await runCompact($, idle, now)
+    await runCompact($, idle, now, options)
   } finally {
     isBusy = false
   }
@@ -543,7 +579,7 @@ async function compactNow($: EngineInterface): Promise<{ skip?: string; tokensAf
  * Carries out a plan, then sends the message as typed. The text is read back from the box, where
  * the guard put it, so an edit made meanwhile is what goes; nothing is sent on a failure.
  */
-async function perform($: EngineInterface, plan: Plan, held: string): Promise<void> {
+async function perform($: EngineInterface, plan: Plan, held: string, options: Options): Promise<void> {
   const fail = async (why: string) => {
     const restored = await $.prompt.fill({ text: held }).then(
       filled => filled.isFilled,
@@ -579,7 +615,7 @@ async function perform($: EngineInterface, plan: Plan, held: string): Promise<vo
 
       const after = result.tokensAfter ?? 0
 
-      await patch($, c => ({ ...c, compacted: true, compactTried: true, tokens: after > 0 ? after : c.tokens }))
+      await patch($, c => ({ ...c, compacted: true, compactTried: true, tokens: after > 0 ? after : c.tokens, fills: afterCompact(c, after, options) }))
       $.ui.log(`cache-seer: compacted ${tok(before)}${after > 0 ? ` to ${tok(after)}` : ''} on ${shortName(plan.model)} before sending.`)
     } catch (error) {
       return fail(`the compaction on ${shortName(plan.model)} failed: ${String(error)}`)
@@ -785,6 +821,7 @@ export const register: Register = (on, rawOptions) => {
           : c.byModel,
       }))
       await measure($)
+      await noteFill($, options)
       // Claude Code lets go of its own hold shortly after a turn; this one takes over at once.
       await reconcileAwake($, options)
     }
@@ -798,7 +835,8 @@ export const register: Register = (on, rawOptions) => {
     if (!e.agentId && e.trigger !== 'precompute' && result.skip === undefined) {
       const after = result.tokensAfter ?? 0
 
-      await patch($, c => ({ ...c, compacted: true, tokens: after > 0 ? after : c.tokens }))
+      // The forecast's chart shows the drop a compaction makes.
+      await patch($, c => ({ ...c, compacted: true, tokens: after > 0 ? after : c.tokens, fills: afterCompact(c, after, options) }))
     }
 
     return result
@@ -860,7 +898,7 @@ export const register: Register = (on, rawOptions) => {
     const queued = plan
 
     $.clock.after(0, () => {
-      void perform($, queued, e.text).catch(error => $.ui.log(`cache-seer: ${String(error)}`))
+      void perform($, queued, e.text, options).catch(error => $.ui.log(`cache-seer: ${String(error)}`))
     })
 
     return {
@@ -913,6 +951,7 @@ export const register: Register = (on, rawOptions) => {
         cache,
         `Next message by model: ${table}.`,
         ...(rows.length ? [`usage ${options.usageShows}: ${rows.join(', ')}`] : []),
+        ...(options.forecast && forecastParts(value) ? [forecastParts(value)!.summary] : []),
         `idle compaction: ${autoCompact}; floor ${tok(options.minTokens)}; guard: ${options.guard}; keep awake: ${options.keepAwake ? (awake ? 'holding' : 'on') : 'off'}; motion: ${animate ? 'on' : 'off'}; cache TTL: ${span(options.ttlMs)}`,
         'Dollar figures are API list-price estimates, not subscription charges.',
       ].join('\n'),
@@ -951,7 +990,8 @@ export const register: Register = (on, rawOptions) => {
     const rows = await read($, rate)
     const selected = resolveModel(await $.session.model(), value)
     const cache = cacheParts({ ...value, armed: armedHere }, now, options, selected)
-    if (!cache && rows.length === 0) return next(e)
+    const forecast = options.forecast ? forecastParts(value) : null
+    if (!cache && rows.length === 0 && !forecast) return next(e)
 
     const parts = rateParts(rows, now, options.usageShows)
     const columns = e.props.bodyColumns ?? e.viewport?.columns ?? 100
@@ -991,6 +1031,19 @@ export const register: Register = (on, rawOptions) => {
               <Text color={PLAN_HUE[options.keepAwake ? 'on' : 'off']}> · {PLAN_GLYPH[options.keepAwake ? 'on' : 'off']} {awakeText}</Text>
             </Box>
           ) : null}
+          {forecast ? (
+            <Box flexDirection="row" flexWrap="wrap">
+              <Text color={MUTED} bold>
+                context{' '}
+              </Text>
+              <Text color={TONE[forecast.tone]} bold>
+                {SKY_GLYPH[forecast.sky]} {forecast.word} {forecast.percent}% of {forecast.of}
+              </Text>
+              <Text color={MUTED}> · {forecast.size} </Text>
+              <Text color={TONE[forecast.tone]}>{fillChart(forecast.bars)}</Text>
+              {forecast.delta ? <Text color={MUTED}> {forecast.delta}</Text> : null}
+            </Box>
+          ) : null}
         </Box>
       )
     }
@@ -1002,6 +1055,7 @@ export const register: Register = (on, rawOptions) => {
     const usage = parts.length > 0 ? usageSvg(parts, columns >= 70 ? 10 : 5, still) : null
     const figure = cache ? mascotSvg(cache.mode, still) : null
     const status = cache ? statusSvg(cache, still, { text: awakeText, isOn: options.keepAwake }) : null
+    const sky = forecast ? forecastSvg(forecast, still, columns >= 70 ? 12 : 6) : null
     const usageAlt = parts.map(part => `${part.name} ${part.percent}% ${part.word}`).join(', ')
 
     const band = (
@@ -1019,6 +1073,11 @@ export const register: Register = (on, rawOptions) => {
             <Box key="status" flexShrink={0}>
               <Svg source={status.source} alt={cache.summary} width={status.width} height={status.height} isInteractive />
             </Box>
+          </Box>
+        ) : null}
+        {sky && forecast ? (
+          <Box key="forecast" flexShrink={0} marginLeft={2}>
+            <Svg source={sky.source} alt={forecast.summary} width={sky.width} height={sky.height} isInteractive />
           </Box>
         ) : null}
       </Box>
