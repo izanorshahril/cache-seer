@@ -1035,7 +1035,7 @@ test('the band forecasts the context after each turn, on every surface', { optio
 
   const terminal = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
 
-  expect((await terminal.find({ type: 'Text', text: /of auto-compact/ }))?.text).toBe('☂ Rain 63% of auto-compact')
+  expect((await terminal.find({ type: 'Text', text: /of auto-compact/ }))?.text).toBe('∴ Rain 63% of auto-compact')
   expect((await terminal.find({ type: 'Text', text: /▁|▂|▃|▄|▅|▆|▇|█/ }))?.text).toBe('▃▅')
   expect((await terminal.find({ type: 'Text', text: /\+/ }))?.text).toBe(' +130k')
   await terminal.unmount()
@@ -1113,4 +1113,21 @@ test('a session saved before the forecast loads with an empty history', async ($
 
   expect((await after.find({ type: 'Text', text: /of auto-compact/ }))?.text).toBe('◐ Overcast 30% of auto-compact')
   await after.unmount()
+})
+
+test('a compaction that ends as a turn of its own adds one bar, not two', { options: { autoCompact: 'on' } }, async ($, on) => {
+  const { state } = growingSession(on)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await turn($, 't1')
+  // A /compact run as a turn: the compaction reports its size, then the turn ends on that size.
+  await $.session.compact({ trigger: 'manual' } as never)
+  state.tokens = 12_000
+  await $.turn.complete({ ...COMPLETE, turnId: 't2' } as never)
+
+  const ui = await $.ui.mount({ ...(BAND as object), surface: 'terminal' } as never)
+
+  expect((await ui.find({ type: 'Text', text: /▁|▂|▃|▄|▅|▆|▇|█/ }))?.text).toBe('▃▁')
+  expect((await ui.find({ type: 'Text', text: /-108k/ }))?.text).toBe(' -108k')
+  await ui.unmount()
 })

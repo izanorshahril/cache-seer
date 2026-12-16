@@ -116,7 +116,7 @@ Three shapes were weighed:
 ### Desktop app and terminal
 
 `AbovePrompt` is drawn on every attached surface, the desktop app's included, so no part of the forecast needs a different hook there.
-The desktop app, VS Code and mobile draw it as one more SVG beside the mascot; the terminal draws a fourth line of coloured text, with `☼ ◐ ☂ ϟ ‼` for the skies and block characters for the bars.
+The desktop app, VS Code and mobile draw it as one more SVG beside the mascot; the terminal draws a third line of coloured text, with `☼ ◐ ∴ ϟ ‼` for the skies and block characters for the bars.
 Both read the same figures from the same hooks (`turn.complete`, `session.compact`, `ui.render`), and token-weather's note that the band is drawn on the terminal only no longer holds for this API.
 
 ## Models and cost

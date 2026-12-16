@@ -54,7 +54,7 @@ const ATTENDED = new Set<string>(['composer', 'bridge', 'sdk'])
 
 const RATE_KEY = 'rate'
 // The terminal's stand-in for each sky: single-width symbols that line up in any terminal font.
-const SKY_GLYPH = { fair: '☼', overcast: '◐', rain: '☂', thunder: 'ϟ', squall: '‼' } as const
+const SKY_GLYPH = { fair: '☼', overcast: '◐', rain: '∴', thunder: 'ϟ', squall: '‼' } as const
 const sessionKey = (id: string) => `session:${id}`
 
 // A store the host cannot read or write, such as a file a crash left zeroed, must not stop session
@@ -196,13 +196,17 @@ async function readCompactPoint($: EngineInterface): Promise<number> {
 const afterCompact = (c: Core, after: number, options: Options): number[] | undefined =>
   options.forecast && after > 0 && c.fills?.[c.fills.length - 1] !== after ? pushFill(c.fills, after) : c.fills
 
-/** Notes the context as it stands after a main-thread turn, for the forecast. */
+/**
+ * Notes the context as it stands after a main-thread turn, for the forecast. A turn that only
+ * compacted (a typed or queued /compact) ends on the size the compaction already noted, so that size
+ * is not added twice; a real turn always changes the size.
+ */
 async function noteFill($: EngineInterface, options: Options): Promise<void> {
   if (!options.forecast) return
 
   const point = await readCompactPoint($)
 
-  await patch($, c => ({ ...c, fills: pushFill(c.fills, c.tokens), compactPoint: point }))
+  await patch($, c => ({ ...c, fills: c.fills?.[c.fills.length - 1] === c.tokens ? c.fills : pushFill(c.fills, c.tokens), compactPoint: point }))
 }
 
 async function readJson($: EngineInterface, file: string): Promise<unknown> {

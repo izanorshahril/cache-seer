@@ -125,9 +125,10 @@ async function shot(path: string, clip?: object) {
   writeFileSync(path, Buffer.from(r.data, 'base64'))
 }
 
-const bandHtml = (state: State) => {
+// The GIF's frame is sized for the cache states alone, so it leaves the forecast out.
+const bandHtml = (state: State, withForecast = true) => {
   const d = drawings(state)
-  return `<div style="padding:12px;display:inline-block"><div class="band">${d.usage}<span class="group">${d.mascot}${d.status}</span>${d.forecast}</div></div>`
+  return `<div style="padding:12px;display:inline-block"><div class="band">${d.usage}<span class="group">${d.mascot}${d.status}</span>${withForecast ? d.forecast : ''}</div></div>`
 }
 
 // ---------- Stills ----------
@@ -177,7 +178,7 @@ async function gif() {
   const total = Math.round(9 * fps)
   for (let i = 0; i < total; i += 1) {
     const t = i / fps
-    await show(`<div style="background:#14130f;width:980px;height:80px">${bandHtml(gifState(t))}</div>`, t)
+    await show(`<div style="background:#14130f;width:980px;height:80px">${bandHtml(gifState(t), false)}</div>`, t)
     await shot(join(dir, `f${String(i).padStart(4, '0')}.png`))
   }
   console.log('gif frames', total)
