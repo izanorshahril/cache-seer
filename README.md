@@ -78,7 +78,7 @@ Text uses Outfit, embedded as a subset under the SIL Open Font License ([assets/
 
 ## Context forecast
 
-The band ends with CONTEXT: a small sky, its word, the context as a percent of its limit, the size, a bar for each of the last 12 turns, and how much the last turn added.
+The band opens with the forecast, where people look for the weather: a small sky, its word, the context as a percent of its limit, the size, a bar for each of the last 12 turns, and how much the last turn added.
 
 ![Each sky of the forecast](media/forecast-skies.png)
 

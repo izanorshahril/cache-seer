@@ -424,13 +424,12 @@ const BAR_WIDTH = 4
 const BAR_STEP = 6
 const BAR_TALL = 14
 
-/** CONTEXT, the sky, its word, the percent of the limit and the size, a bar a turn, and the last change. */
+/** The sky, its word, the percent of the limit and the size, a bar a turn, and the last change. */
 export function forecastSvg(parts: ForecastParts, still = false, slots = 12): Drawing {
   let x = 0
-  let body = runs([{ text: 'CONTEXT', size: 12.5, weight: 700, fill: TEXT, spacing: 0.6 }], x, BASE).svg
+  let body = ''
   const color = TONE[parts.tone]
 
-  x += widthOf('CONTEXT', 12.5, 0.6) + 10
   body += `<g role="img" aria-label="${parts.sky}" transform="translate(${x.toFixed(1)} 2) scale(1.4)" shape-rendering="crispEdges">${skyIcon(parts.sky)}</g>`
   x += 16 * 1.4 + 6
 

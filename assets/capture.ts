@@ -128,7 +128,7 @@ async function shot(path: string, clip?: object) {
 // The GIF's frame is sized for the cache states alone, so it leaves the forecast out.
 const bandHtml = (state: State, withForecast = true) => {
   const d = drawings(state)
-  return `<div style="padding:12px;display:inline-block"><div class="band">${d.usage}<span class="group">${d.mascot}${d.status}</span>${withForecast ? d.forecast : ''}</div></div>`
+  return `<div style="padding:12px;display:inline-block"><div class="band">${withForecast ? d.forecast : ''}${d.usage}<span class="group">${d.mascot}${d.status}</span></div></div>`
 }
 
 // ---------- Stills ----------

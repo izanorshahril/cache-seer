@@ -1064,6 +1064,11 @@ export const register: Register = (on, rawOptions) => {
 
     const band = (
       <Box key="band" flexDirection="row" flexWrap="wrap" alignItems="center" backgroundColor={BG} borderStyle="round" borderColor={BG} paddingX={1}>
+        {sky && forecast ? (
+          <Box key="forecast" flexShrink={0} marginRight={2}>
+            <Svg source={sky.source} alt={forecast.summary} width={sky.width} height={sky.height} isInteractive />
+          </Box>
+        ) : null}
         {usage ? (
           <Box key="usage" flexShrink={0} marginRight={2}>
             <Svg source={usage.source} alt={usageAlt} width={usage.width} height={usage.height} isInteractive />
@@ -1077,11 +1082,6 @@ export const register: Register = (on, rawOptions) => {
             <Box key="status" flexShrink={0}>
               <Svg source={status.source} alt={cache.summary} width={status.width} height={status.height} isInteractive />
             </Box>
-          </Box>
-        ) : null}
-        {sky && forecast ? (
-          <Box key="forecast" flexShrink={0} marginLeft={2}>
-            <Svg source={sky.source} alt={forecast.summary} width={sky.width} height={sky.height} isInteractive />
           </Box>
         ) : null}
       </Box>
