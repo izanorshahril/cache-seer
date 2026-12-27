@@ -25,6 +25,8 @@ import {
   isHeadlessRefusal,
   isEffort,
   isWarmOn,
+  longNote,
+  rearmLong,
   lowerModels,
   needsWarning,
   nextCost,
@@ -106,7 +108,7 @@ async function ensureLoaded($: EngineInterface): Promise<void> {
 
 async function patch($: EngineInterface, change: (value: Core) => Core): Promise<void> {
   await ensureLoaded($)
-  await update($, core, value => change(value ?? EMPTY))
+  await update($, core, value => rearmLong(change(value ?? EMPTY)))
 
   const next = await read($, core)
   const now = await $.clock.now()
@@ -846,8 +848,25 @@ export const register: Register = (on, rawOptions) => {
     return result
   })
 
-  on('prompt.submit', async ($, e, next) => {
-    if (options.guard === 'off' || e.command || e.isMeta || e.turnId || !ATTENDED.has(e.origin.kind)) return next(e)
+  on('prompt.submit', async ($, e, enter) => {
+    if (e.command || e.isMeta || e.turnId || !ATTENDED.has(e.origin.kind)) return enter(e)
+
+    // Every way in passes here, so a long session's note goes with the message that enters. The agent
+    // alone reads it, and a message that is held back does not use it up.
+    const next = async (input: typeof e) => {
+      await ensureLoaded($)
+      const note = options.longSession ? longNote(await read($, core)) : null
+
+      if (!note) return enter(input)
+
+      const result = await enter({ ...input, context: [...(input.context ?? []), note] })
+
+      if (result.drop === undefined) await patch($, c => ({ ...c, longNoted: true }))
+
+      return result
+    }
+
+    if (options.guard === 'off') return next(e)
 
     const now = await $.clock.now()
     const value = await read($, core)

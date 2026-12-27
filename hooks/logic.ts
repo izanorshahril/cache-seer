@@ -39,10 +39,25 @@ export type Options = {
   builtin: Builtin | null
   /** The band shows the context forecast. */
   forecast: boolean
+  /** Tell the agent once when the session grows long. */
+  longSession: boolean
 }
 
 /** Claude Code's idle compaction: it acts at a fraction of a 1h cache's life, on a context of at least minTokens. */
 export type Builtin = { minTokens: number; fireAt: number }
+
+/** The context, in tokens, past which the agent is told that the session is long. */
+export const LONG_SESSION = 350_000
+
+/** What the agent reads beside the next message of a long session, or null when it was told or the session is short. */
+export function longNote(core: Core): string | null {
+  if (core.longNoted || core.tokens <= LONG_SESSION) return null
+
+  return `This session is at ${Math.floor(core.tokens / 1000)}K tokens. If this message starts an unrelated task, save a handoff and recommend a fresh session before going on. Otherwise continue.`
+}
+
+/** Lets the note go out again once the context has fallen back, as a compaction makes it. */
+export const rearmLong = (core: Core): Core => (core.longNoted && core.tokens <= LONG_SESSION ? { ...core, longNoted: false } : core)
 
 export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
   const minTokens = Number(raw.minTokens)
@@ -62,6 +77,7 @@ export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
     autoTiming: after === null,
     builtin: null,
     forecast: raw.forecast !== 'off',
+    longSession: raw.longSession !== 'off',
     minTokens: Number.isFinite(minTokens) && minTokens > 0 ? minTokens : 50_000,
   }
 }

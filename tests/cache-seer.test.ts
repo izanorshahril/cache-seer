@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { MODE_HUE, TONE, forecastSvg, mascotSvg, statusSvg, usageSvg } from '../hooks/art'
-import { EMPTY, FILL_HISTORY, fillChart, forecastParts, pushFill, skyOf, aheadOfBuiltin, wantsAwake, HOUR, MINUTE, cacheParts, coldCase, coldChoices, compactModels, planStateOf, compactAtMs, decide, estimates, builtinIdle, isHeadlessRefusal, lowerModels, needsWarning, nextCost, resolveModel, parseDuration, parseOptions, priceOf, rateParts, toneOf } from '../hooks/logic'
+import { EMPTY, FILL_HISTORY, LONG_SESSION, longNote, rearmLong, fillChart, forecastParts, pushFill, skyOf, aheadOfBuiltin, wantsAwake, HOUR, MINUTE, cacheParts, coldCase, coldChoices, compactModels, planStateOf, compactAtMs, decide, estimates, builtinIdle, isHeadlessRefusal, lowerModels, needsWarning, nextCost, resolveModel, parseDuration, parseOptions, priceOf, rateParts, toneOf } from '../hooks/logic'
 
 const options = parseOptions({ autoCompact: 'on' })
 const warm = { ...EMPTY, lastAt: 1000, tokens: 180_000, model: 'claude-opus-5-5', byModel: { 'opus-5-5': 1000 }, armed: true }
@@ -1130,4 +1130,86 @@ test('a compaction that ends as a turn of its own adds one bar, not two', { opti
   expect((await ui.find({ type: 'Text', text: /▁|▂|▃|▄|▅|▆|▇|█/ }))?.text).toBe('▃▁')
   expect((await ui.find({ type: 'Text', text: /-108k/ }))?.text).toBe(' -108k')
   await ui.unmount()
+})
+
+test('a long session is noted past the mark, once, and again only after the context falls back', () => {
+  const long = { ...warm, tokens: LONG_SESSION + 1 }
+
+  expect(longNote({ ...warm, tokens: LONG_SESSION })).toBe(null)
+  expect(longNote(long)).toContain('This session is at 350K tokens.')
+  expect(longNote({ ...long, longNoted: true })).toBe(null)
+  expect(rearmLong({ ...long, longNoted: true }).longNoted).toBe(true)
+  expect(rearmLong({ ...long, tokens: 12_000, longNoted: true }).longNoted).toBe(false)
+})
+
+/** A session whose context reads `fill.tokens` after each turn, recording what reached the model beside each message. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function longSession($: any, on: any, tokens: number) {
+  mock.clock(on, { now: 1000 })
+  mock.store(on)
+  const seen = { fill: tokens, contexts: [] as (readonly string[])[], drop: false }
+
+  standIn(on as never, () => {}, [], 'claude-opus-5-5', () => '', () => {}, () => ({ tokens: seen.fill, window: 1_000_000 }))
+  on('prompt.submit', (_: unknown, e: { text: string; context?: readonly string[] }) => {
+    seen.contexts.push(e.context ?? [])
+    return seen.drop ? { drop: 'held' } : { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const turn = async () => {
+    await $.turn.start({ text: 'hi', turnId: 't1' })
+    await $.turn.complete(COMPLETE)
+  }
+
+  await turn()
+
+  return { seen, turn }
+}
+
+test('the agent is told once past 350K, and again after a compaction and a new crossing', { options: { autoCompact: 'off', guard: 'off' } }, async ($, on) => {
+  const { seen, turn } = await longSession($, on, 380_000)
+
+  expect((await send($, 'next task')).text).toBe('next task')
+  await turn()
+  await send($, 'and another')
+  expect(seen.contexts[0]).toHaveLength(1)
+  expect(seen.contexts[0]?.[0]).toContain('at 380K tokens')
+  expect(seen.contexts[1]).toEqual([])
+
+  await $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)
+  await send($, 'after the compaction')
+  expect(seen.contexts[2]).toEqual([])
+
+  seen.fill = 355_000
+  await turn()
+  await send($, 'long again')
+  expect(seen.contexts[3]?.[0]).toContain('at 355K tokens')
+})
+
+test('a message that never entered does not use the note up', { options: { autoCompact: 'off', guard: 'off' } }, async ($, on) => {
+  const { seen } = await longSession($, on, 380_000)
+
+  seen.drop = true
+  await send($, 'held back')
+  seen.drop = false
+  await send($, 'sent')
+  expect(seen.contexts.map(context => context.length)).toEqual([1, 1])
+})
+
+test('a short session, a plugin message and longSession off get no note', { options: { autoCompact: 'off', guard: 'off' } }, async ($, on) => {
+  const { seen, turn } = await longSession($, on, 340_000)
+
+  await send($, 'short')
+  seen.fill = 380_000
+  await turn()
+  await send($, 'from a plugin', 'plugin')
+  expect(seen.contexts).toEqual([[], []])
+  expect(parseOptions({ longSession: 'off' }).longSession).toBe(false)
+})
+
+test('longSession off adds nothing to a long session', { options: { autoCompact: 'off', guard: 'off', longSession: 'off' } }, async ($, on) => {
+  const { seen } = await longSession($, on, 380_000)
+
+  await send($, 'long')
+  expect(seen.contexts).toEqual([[]])
 })

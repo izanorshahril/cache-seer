@@ -28,6 +28,8 @@ export type Core = {
   fills?: number[]
   /** The token count at which Claude Code auto-compacts, as last read; 0 where it is off or unknown. */
   compactPoint?: number
+  /** The agent was told that this session is long; cleared when the context falls below the mark. */
+  longNoted?: boolean
 }
 
 export type RateRow = { kind: string; percentUsed: number; resetsAt?: string }

@@ -14,6 +14,7 @@ The code, mascot and weather art are written here; none is copied from any of th
 | `/keepwarm` | cache-tax | Billed pings keep the cache alive for a window you choose. Manual only here. |
 | Idle compaction | new | On by default. Compacts once when the session idles, while the cache is still warm, so the next message is small on any model. |
 | Keep awake | new | Off by default. Holds the machine out of idle sleep while an idle compaction still waits on a warm cache, then lets it sleep. `/cache-seer awake on` turns it on. |
+| Long-session note | new | On by default. Past 350K tokens, tells the agent once to suggest a handoff and a fresh session at the next change of task. |
 
 ## Install
 
@@ -153,6 +154,14 @@ A message with attachments gets only send or don't send, since attachments do no
 Dismissing the question (Skip, Esc or the close button) is the same as "Don't send": the message goes back in the box, and only a run with nobody to ask sends it with a logged estimate.
 The `guard` option sets this: `ask` (the default) asks, `warn` only logs the estimate, and `off` sends without asking.
 
+## Long-session note
+
+When you send a message in a session past 350K tokens, the agent gets one line beside it that you do not see in the transcript.
+It says how long the session is, and to save a handoff and recommend a fresh session if the message starts an unrelated task.
+It never blocks, compacts or changes your message, and it goes out again only after the context has fallen below 350K and grown past it once more.
+Slash commands, messages typed while a turn runs and subagents do not get it.
+`longSession: off` turns it off.
+
 ## Idle compaction
 
 cache-seer compacts an idle session once, while its prompt cache is still warm.
@@ -249,6 +258,7 @@ Ending the hold ends that process. A closed lid, the power button or a manual sl
 | `usageShows` | `used` | `used`, `left` |
 | `guard` | `ask` | `ask`, `warn`, `off` |
 | `forecast` | `on` | `on`, `off` |
+| `longSession` | `on` | `on`, `off` |
 | `cacheTtl` | `1h` | `1h`, `5m` |
 | `minTokens` | `50000` | `20000`, `50000`, `100000`, `200000` |
 

@@ -55,6 +55,13 @@
       "options": ["on", "off"],
       "default": "on"
     },
+    "longSession": {
+      "type": "string",
+      "title": "Long-session note",
+      "description": "Tell the agent once when the session passes 350K tokens, so it suggests a handoff and a fresh session at the next change of task. Never blocks or compacts.",
+      "options": ["on", "off"],
+      "default": "on"
+    },
     "minTokens": {
       "type": "string",
       "title": "Large-context floor",
