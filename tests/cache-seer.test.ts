@@ -909,6 +909,56 @@ test('a fork with no age is warm when the engine says the cache has not expired'
   expect(await forkThenSend($, on, { model: 'claude-opus-5-5', prompt_cache_likely_expired: false })).toEqual([])
 })
 
+test('a fork with no age asks when the engine says the cache has expired', async ($, on) => {
+  expect(await forkThenSend($, on, { model: 'claude-opus-5-5', prompt_cache_likely_expired: true })).toHaveLength(1)
+})
+
+/** A session whose saved state cannot be read, as after a crash left the file zeroed; `asked` holds the cold questions. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function brokenStoreSession($: any, on: any) {
+  const clock = mock.clock(on, { now: 10 * HOUR })
+  const broken = () => {
+    throw new SyntaxError('JSON Parse error: Unrecognized token')
+  }
+  const asked: string[] = []
+
+  for (const event of ['store.get', 'store.set', 'store.keys', 'store.delete']) on(event, broken)
+  standIn(on as never, () => {})
+  on('tool.call', (_: unknown, e: { questions: { question: string }[] }) => {
+    asked.push(e.questions[0]?.question ?? '')
+    return { result: { questions: [], answers: {} } }
+  })
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  const start = () => $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await start()
+  return { asked, clock, start }
+}
+
+test('a second session start keeps a warm cache warm when the store cannot be read', async ($, on) => {
+  const { asked, clock, start } = await brokenStoreSession($, on)
+
+  await $.turn.start({ text: 'hi', turnId: 't1' } as never)
+  await $.turn.complete(COMPLETE as never)
+  await clock.advance(3 * MINUTE)
+  await start()
+  await send($, 'still warm')
+  expect(asked).toEqual([])
+
+  // What it kept still goes cold in time.
+  await clock.advance(2 * HOUR)
+  await start()
+  await send($, 'now cold')
+  expect(asked).toHaveLength(1)
+})
+
+test('a message is not held when nothing is known about the cache', async ($, on) => {
+  const { asked } = await brokenStoreSession($, on)
+
+  await send($, 'first message here')
+  expect(asked).toEqual([])
+})
+
 test('a fork past the cache life still asks', async ($, on) => {
   expect(await forkThenSend($, on, { model: 'claude-opus-5-5', seconds_since_last_response: 2 * 3600 })).toHaveLength(1)
 })

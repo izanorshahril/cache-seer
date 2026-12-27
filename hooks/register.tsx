@@ -100,20 +100,24 @@ async function ensureLoaded($: EngineInterface): Promise<void> {
   loadedFor = id
 
   const stored = (await storeGet($, sessionKey(id))) as Partial<Core> | undefined
+  const held = await read($, core)
+  // Session start can run again in a live session, as after a plugin change. What memory holds of this
+  // session then stands unless the store has something newer: a store that cannot be read or written has not.
+  const kept = held?.sessionId === id && held.updatedAt >= (stored?.updatedAt ?? 0) ? held : stored
 
-  await update($, core, () => ({ ...EMPTY, ...stored, byModel: { ...stored?.byModel } }))
+  await update($, core, () => ({ ...EMPTY, ...kept, byModel: { ...kept?.byModel }, sessionId: id }))
   // A turn that finished before a restart still counts, so the idle timer runs without a new message.
-  armedHere = stored?.armed === true
+  armedHere = kept?.armed === true
 }
 
 async function patch($: EngineInterface, change: (value: Core) => Core): Promise<void> {
   await ensureLoaded($)
-  await update($, core, value => rearmLong(change(value ?? EMPTY)))
 
-  const next = await read($, core)
+  const id = await $.session.id()
   const now = await $.clock.now()
 
-  await storeSet($, sessionKey(await $.session.id()), { ...next, updatedAt: now })
+  await update($, core, value => ({ ...rearmLong(change(value ?? EMPTY)), sessionId: id, updatedAt: now }))
+  await storeSet($, sessionKey(id), await read($, core))
 }
 
 /** Drops sessions nobody can resume warm any more, so the store stays small. */
@@ -748,7 +752,8 @@ export const register: Register = (on, rawOptions) => {
     } else if (e.source === 'resume' || e.source === 'fork') {
       // Without the age, the engine's own verdict still says whether the cache is warm: a fork (`/btw`)
       // starts a new session id with nothing stored, and must not read as cold.
-      const seconds = e.seconds_since_last_response ?? (e.prompt_cache_likely_expired === false ? 0 : undefined)
+      const verdict = { false: 0, true: options.ttlMs / 1000 }[String(e.prompt_cache_likely_expired)]
+      const seconds = e.seconds_since_last_response ?? verdict
       const tokens = e.context_tokens
       // A fork or resume may not name its model; the session's own is the one that replied last.
       const resumedOn = e.model || (await $.session.model().catch(() => ''))

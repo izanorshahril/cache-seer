@@ -339,6 +339,9 @@ export const isWarmOn = (core: Core, model: string, now: number, options: Option
 
 /** A message needs the cold-cache warning on any model, Haiku too, with its model's cache cold and a large context. */
 export function needsWarning(core: Core, model: string, now: number, options: Options): boolean {
+  // No request on record at all, as when the saved state was lost: unknown is not cold, so nothing is held.
+  if (!core.compacted && core.lastAt === 0 && Object.keys(core.byModel ?? {}).length === 0) return false
+
   return !isWarmOn(core, model, now, options) && core.tokens >= options.minTokens
 }
 

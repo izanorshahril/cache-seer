@@ -133,6 +133,7 @@ After a restart or resume, the time since the last reply is put on the model tha
 ## Cold-send guard
 
 On any model, Haiku included, pressing Enter on a message that would re-write a large cold cache asks once, in Claude Code's question box.
+A message is not held when nothing is known about the cache, as when the saved state was lost: unknown is not cold.
 It says how long the cache has been cold and what sending costs, then offers the roads:
 
 | Last reply | Sending on | Options |
