@@ -164,16 +164,19 @@ export function parseDuration(text: string): number | null {
 export type Price = { name: string; read: number; write: number }
 
 // Dollars per million tokens: cache read, and the 1h cache write (2x input). The
-// name is the cache key, since each model keeps its own cache. Checked against the
-// claude-api skill's model table (cached 2026-10-06). First match wins, so a
+// name is the cache key, since each model keeps its own cache. Checked against
+// platform.claude.com/docs/en/about-claude/pricing on 2026-12-27. First match wins, so a
 // specific id comes before its family.
 const PRICES: readonly [string, RegExp, number, number][] = [
+  ['fable-5-2', /(fable|mythos)-5-2/, 0.2, 16],
   ['fable-5-1', /(fable|mythos)-5-1/, 0.25, 20],
   ['fable-5', /(fable|mythos)-5/, 1, 20],
+  ['opus-5-6', /opus-5-6/, 0.2, 8],
   ['opus-5-5', /opus-5-5/, 0.2, 8],
   ['opus-5', /opus-5/, 0.5, 10],
   ['opus-4', /opus-4/, 0.5, 10],
-  ['sonnet-5-5', /sonnet-5-5/, 0.2, 4],
+  ['sonnet-5-6', /sonnet-5-6/, 0.1, 4],
+  ['sonnet-5-5', /sonnet-5-5/, 0.1, 4],
   ['sonnet-5', /sonnet-5/, 0.2, 4],
   ['sonnet-4', /sonnet-4/, 0.3, 6],
   ['haiku-5-5', /haiku-5-5/, 0.01, 0.2],
@@ -184,9 +187,9 @@ const PRICES: readonly [string, RegExp, number, number][] = [
 const HAIKU_LONG = { read: 0.05, write: 1 }
 
 const ALIASES: Readonly<Record<string, string>> = {
-  fable: 'claude-fable-5-1',
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
+  fable: 'claude-fable-5-2',
+  opus: 'claude-opus-5-6',
+  sonnet: 'claude-sonnet-5-6',
   haiku: 'claude-haiku-5-5',
 }
 
@@ -414,7 +417,7 @@ export function nextCost(core: Core, model: string, now: number, options: Option
 }
 
 /** The current model of each family: what a switch is priced against. */
-export const ESTIMATE_MODELS = ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']
+export const ESTIMATE_MODELS = ['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5']
 
 /** The next message's cost on every listed model, so a switch can be priced before it is made. */
 export function estimates(core: Core, now: number, options: Options): NextCost[] {

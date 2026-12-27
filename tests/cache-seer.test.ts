@@ -49,6 +49,11 @@ test('parses durations', () => {
 })
 
 test('prices the specific model before its family', () => {
+  expect(priceOf('claude-fable-5-2', 1000)).toMatchObject({ name: 'fable-5-2', read: 0.2, write: 16 })
+  expect(priceOf('claude-opus-5-6[1m]', 1000)).toMatchObject({ name: 'opus-5-6', read: 0.2, write: 8 })
+  expect(priceOf('claude-sonnet-5-6', 1000)).toMatchObject({ name: 'sonnet-5-6', read: 0.1, write: 4 })
+  expect(priceOf('claude-sonnet-5-5', 1000)).toMatchObject({ name: 'sonnet-5-5', read: 0.1, write: 4 })
+  expect(priceOf('opus', 1000)).toMatchObject({ name: 'opus-5-6' })
   expect(priceOf('claude-opus-5-5', 1000)).toMatchObject({ read: 0.2, write: 8 })
   expect(priceOf('claude-opus-5', 1000)).toMatchObject({ read: 0.5, write: 10 })
   expect(priceOf('claude-fable-5-1', 1000)).toMatchObject({ read: 0.25, write: 20 })
@@ -146,10 +151,10 @@ test('each of the four cold cases offers its own choices', () => {
 })
 
 test('a lower model is any family below; compaction picks any model only from large to large', () => {
-  expect(lowerModels('claude-fable-5-1')).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'])
+  expect(lowerModels('claude-fable-5-1')).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'])
   expect(lowerModels('claude-sonnet-5-5')).toEqual(['claude-haiku-5-5'])
   expect(lowerModels('claude-haiku-5-5')).toEqual([])
-  expect(compactModels('large-large', 'claude-opus-5-5')).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1'])
+  expect(compactModels('large-large', 'claude-opus-5-5')).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2'])
   expect(compactModels('large-haiku', 'claude-haiku-5-5')).toEqual(['claude-haiku-5-5'])
   expect(compactModels('haiku-large', 'claude-opus-5-5')).toEqual(['claude-haiku-5-5'])
 })
