@@ -158,7 +158,7 @@ The `guard` option sets this: `ask` (the default) asks, `warn` only logs the est
 ## Long-session note
 
 When you send a message in a session past 350K tokens, the agent gets one line beside it that you do not see in the transcript.
-It says how long the session is, and to save a handoff and recommend a fresh session if the message starts an unrelated task.
+It says how long the session is, and to continue without mentioning it unless the message starts work the session is not for; then to save a handoff and suggest a fresh session.
 It never blocks, compacts or changes your message, and it goes out again only after the context has fallen below 350K and grown past it once more.
 Slash commands, messages typed while a turn runs and subagents do not get it.
 `longSession: off` turns it off.

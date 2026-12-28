@@ -53,7 +53,7 @@ export const LONG_SESSION = 350_000
 export function longNote(core: Core): string | null {
   if (core.longNoted || core.tokens <= LONG_SESSION) return null
 
-  return `This session is at ${Math.floor(core.tokens / 1000)}K tokens. If this message starts an unrelated task, save a handoff and recommend a fresh session before going on. Otherwise continue.`
+  return `Session at ${Math.floor(core.tokens / 1000)}K tokens. Continue without mentioning it, unless this message starts work the session is not for; then save a handoff and suggest a fresh one.`
 }
 
 /** Lets the note go out again once the context has fallen back, as a compaction makes it. */

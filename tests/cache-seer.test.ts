@@ -1191,7 +1191,7 @@ test('a long session is noted past the mark, once, and again only after the cont
   const long = { ...warm, tokens: LONG_SESSION + 1 }
 
   expect(longNote({ ...warm, tokens: LONG_SESSION })).toBe(null)
-  expect(longNote(long)).toContain('This session is at 350K tokens.')
+  expect(longNote(long)).toContain('Session at 350K tokens. Continue without mentioning it')
   expect(longNote({ ...long, longNoted: true })).toBe(null)
   expect(rearmLong({ ...long, longNoted: true }).longNoted).toBe(true)
   expect(rearmLong({ ...long, tokens: 12_000, longNoted: true }).longNoted).toBe(false)
